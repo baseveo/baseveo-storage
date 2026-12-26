@@ -32,7 +32,6 @@ const (
 	ReasonInvalidMetadata       = "invalid_metadata"
 	ReasonMetadataTooLarge      = "metadata_too_large"
 	ReasonInvalidCacheControl   = "invalid_cache_control"
-	ReasonInvalidDuration       = "invalid_duration"
 	// ReasonInvalidText is a prefix or a searched text that no name could hold.
 	ReasonInvalidText      = "invalid_text"
 	ReasonUnknownSortField = "unknown_sort_field"

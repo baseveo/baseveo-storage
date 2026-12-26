@@ -143,7 +143,7 @@ func (handler *Handler) serveFile(writer http.ResponseWriter, request *http.Requ
 		headers.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	}
 	// ServeContent answers HEAD, Range, If-None-Match and If-Modified-Since requests too.
-	http.ServeContent(writer, request, object.Name, object.UpdatedAt, file)
+	http.ServeContent(&rangeErrorWriter{ResponseWriter: writer}, request, object.Name, object.UpdatedAt, file)
 }
 
 // errorResponse is the error format every service shares: error and message always, the other

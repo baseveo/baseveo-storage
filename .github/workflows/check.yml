@@ -52,10 +52,26 @@ jobs:
           done
           docker logs test-db
           exit 1
+      - name: Start a disposable S3 server
+        run: |
+          docker run --detach --name test-s3 --env ROOT_ACCESS_KEY=test-key --env ROOT_SECRET_KEY=test-value \
+            --publish 127.0.0.1:7070:7070 --tmpfs /data \
+            versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 posix /data
+          for attempt in $(seq 60); do
+            curl --silent --output /dev/null http://127.0.0.1:7070/ && exit 0
+            sleep 1
+          done
+          docker logs test-s3
+          exit 1
       - run: make test-integration
         env:
+          BASEVEO_STORAGE_TEST_S3_ENDPOINT: http://127.0.0.1:7070
+          BASEVEO_STORAGE_TEST_S3_REGION: us-east-1
+          BASEVEO_STORAGE_TEST_S3_BUCKET: baseveo-tests
+          BASEVEO_STORAGE_TEST_S3_ACCESS_KEY_ID: test-key
+          BASEVEO_STORAGE_TEST_S3_SECRET_ACCESS_KEY: test-value
           BASEVEO_STORAGE_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
-      # Clean up the test container even if the integration suite fails.
-      - name: Remove the disposable Postgres
+      # Clean up the test containers even if the integration suite fails.
+      - name: Remove the disposable servers
         if: ${{ always() }}
-        run: docker rm --force --volumes test-db
+        run: docker rm --force --volumes test-db test-s3

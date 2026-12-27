@@ -26,7 +26,7 @@ Baseveo Go service: files in buckets, content on disk, metadata and permissions 
 
 - No name chosen by the client reaches the disk: content is stored under a generated UUID, and `disk` refuses any other identifier.
 - Every metadata access for a caller runs in its own transaction with `SET LOCAL ROLE`: the RLS of `storage.objects` decides. Only public reads do without it, and they filter on `buckets.public`.
-- Order of operations: write the content, then record the row; delete the row, then the content. A refusal from Postgres deletes the content that was just written.
+- Order of operations: write the content, then record the row; delete the row, then list the content in `storage.file_removals`, which `RemoveDeletedFiles` deletes an hour later (`removals.go`): a download under way may still read it. A refusal from Postgres deletes at once the content that was just written, which nobody could reach.
 - A list cursor (`next_after`) is not signed and grants nothing: the caller's policies apply to every page. It only holds what the caller has just been shown.
 - Downloads keep `nosniff` and `Content-Security-Policy: sandbox`.
 - An error never returns Postgres's `detail`: it quotes row values that RLS may hide from the caller (`internal/postgres`, `refusal`).

@@ -66,7 +66,7 @@ func TestACopyOntoAnExistingFileLeavesNoContentsBehind(t *testing.T) {
 	assert.Equal(t, []byte("b"), fixture.files.contents["file-2"])
 }
 
-func TestDeletingSeveralFilesRemovesTheirContents(t *testing.T) {
+func TestDeletingSeveralFilesSchedulesTheRemovalOfTheirContents(t *testing.T) {
 	fixture := newServiceFixture()
 	uploadText(t, fixture.service, "avatars", "a.txt", "a")
 	uploadText(t, fixture.service, "avatars", "b.txt", "b")
@@ -76,7 +76,8 @@ func TestDeletingSeveralFilesRemovesTheirContents(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, deleted, 2)
 	assert.True(t, contains(deleted, "a.txt"))
-	assert.ElementsMatch(t, []string{"file-1", "file-2"}, fixture.files.removed)
+	assert.Contains(t, fixture.metadata.removals, "file-1")
+	assert.Contains(t, fixture.metadata.removals, "file-2")
 }
 
 func TestDeletingSeveralFilesTakesOneToAThousandNames(t *testing.T) {

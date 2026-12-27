@@ -2,6 +2,7 @@ package objects_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -183,7 +184,9 @@ type unreadableFiles struct{ *memoryFiles }
 
 type unreadableFile struct{ io.ReadSeekCloser }
 
-func (unreadableFiles) Open(string) (io.ReadSeekCloser, error) { return unreadableFile{}, nil }
+func (unreadableFiles) Open(context.Context, string) (io.ReadSeekCloser, error) {
+	return unreadableFile{}, nil
+}
 
 func (unreadableFile) Seek(int64, int) (int64, error) {
 	return 0, errors.New("input/output error")

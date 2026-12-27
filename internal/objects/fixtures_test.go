@@ -36,6 +36,10 @@ type memoryMetadata struct {
 	lastPutCaller objects.Caller
 	// lastSearch is what the last SearchObjects was asked for.
 	lastSearch objects.SearchOptions
+	// removals are the scheduled removals: when to delete each file. unschedulable, when set,
+	// is returned by ScheduleRemovals.
+	removals      map[string]time.Time
+	unschedulable error
 }
 
 func newMemoryMetadata() *memoryMetadata {
@@ -43,6 +47,7 @@ func newMemoryMetadata() *memoryMetadata {
 		buckets:      map[string]objects.Bucket{"avatars": {ID: "avatars"}, "logos": {ID: "logos", Public: true}},
 		objects:      map[string]objects.Object{},
 		uploadTokens: map[string]objects.UploadToken{},
+		removals:     map[string]time.Time{},
 	}
 }
 
@@ -296,6 +301,9 @@ func (metadata *memoryMetadata) UnusedFileIDs(_ context.Context, fileIDs []strin
 	for _, object := range metadata.objects {
 		used[object.FileID] = true
 	}
+	for fileID := range metadata.removals {
+		used[fileID] = true
+	}
 	var unused []string
 	for _, fileID := range fileIDs {
 		if !used[fileID] {
@@ -303,6 +311,37 @@ func (metadata *memoryMetadata) UnusedFileIDs(_ context.Context, fileIDs []strin
 		}
 	}
 	return unused, nil
+}
+
+func (metadata *memoryMetadata) ScheduleRemovals(ctx context.Context, fileIDs []string, removeAfter time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if metadata.unschedulable != nil {
+		return metadata.unschedulable
+	}
+	for _, fileID := range fileIDs {
+		metadata.removals[fileID] = removeAfter
+	}
+	return nil
+}
+
+func (metadata *memoryMetadata) DueRemovals(_ context.Context, now time.Time, after string, limit int) ([]string, error) {
+	var due []string
+	for fileID, removeAfter := range metadata.removals {
+		if !now.Before(removeAfter) && fileID > after {
+			due = append(due, fileID)
+		}
+	}
+	sort.Strings(due)
+	return due[:min(len(due), limit)], nil
+}
+
+func (metadata *memoryMetadata) ForgetRemovals(_ context.Context, fileIDs []string) error {
+	for _, fileID := range fileIDs {
+		delete(metadata.removals, fileID)
+	}
+	return nil
 }
 
 // memoryFiles keeps contents in a map and records what was removed. Every content counts as
@@ -321,7 +360,7 @@ func newMemoryFiles() *memoryFiles {
 	return &memoryFiles{contents: map[string][]byte{}}
 }
 
-func (files *memoryFiles) Write(fileID string, content io.Reader) (int64, error) {
+func (files *memoryFiles) Write(_ context.Context, fileID string, content io.Reader) (int64, error) {
 	data, err := io.ReadAll(content)
 	if err != nil {
 		return 0, err
@@ -330,7 +369,7 @@ func (files *memoryFiles) Write(fileID string, content io.Reader) (int64, error)
 	return int64(len(data)), nil
 }
 
-func (files *memoryFiles) Open(fileID string) (io.ReadSeekCloser, error) {
+func (files *memoryFiles) Open(_ context.Context, fileID string) (io.ReadSeekCloser, error) {
 	data, found := files.contents[fileID]
 	if !found {
 		return nil, fs.ErrNotExist
@@ -338,7 +377,7 @@ func (files *memoryFiles) Open(fileID string) (io.ReadSeekCloser, error) {
 	return readSeekNopCloser{bytes.NewReader(data)}, nil
 }
 
-func (files *memoryFiles) Remove(fileID string) error {
+func (files *memoryFiles) Remove(_ context.Context, fileID string) error {
 	if files.stuck[fileID] {
 		return errors.New("permission denied")
 	}

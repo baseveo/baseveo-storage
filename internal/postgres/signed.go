@@ -11,12 +11,13 @@ import (
 	"github.com/baseveo/baseveo-storage/internal/objects"
 )
 
-// UnusedFileIDs returns those of fileIDs that no object points to, as the service's own user:
-// it looks for orphan files, whoever owns them.
+// UnusedFileIDs returns those of fileIDs that no object points to and whose removal is not
+// scheduled, as the service's own user: it looks for orphan files, whoever owns them.
 func (metadata *Metadata) UnusedFileIDs(ctx context.Context, fileIDs []string) ([]string, error) {
 	rows, err := metadata.service.Query(ctx, `
 		SELECT id FROM unnest($1::text[]) AS id
-		WHERE NOT EXISTS (SELECT 1 FROM storage.objects WHERE file_id = id::uuid)`,
+		WHERE NOT EXISTS (SELECT 1 FROM storage.objects WHERE file_id = id::uuid)
+		  AND NOT EXISTS (SELECT 1 FROM storage.file_removals WHERE file_id = id::uuid)`,
 		fileIDs,
 	)
 	if err != nil {

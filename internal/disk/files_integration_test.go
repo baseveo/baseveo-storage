@@ -24,9 +24,9 @@ func TestWriteThenOpenGivesBackTheContents(t *testing.T) {
 	require.NoError(t, err)
 	fileID := disk.NewFileID()
 
-	size, err := files.Write(fileID, strings.NewReader("hello"))
+	size, err := files.Write(t.Context(), fileID, strings.NewReader("hello"))
 	require.NoError(t, err)
-	file, err := files.Open(fileID)
+	file, err := files.Open(t.Context(), fileID)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, file.Close()) })
 	content, err := io.ReadAll(file)
@@ -42,7 +42,7 @@ func TestAFailedWriteLeavesNoFile(t *testing.T) {
 	require.NoError(t, err)
 	cause := errors.New("client went away")
 
-	_, err = files.Write(disk.NewFileID(), io.MultiReader(strings.NewReader("part"), failingReader{cause}))
+	_, err = files.Write(t.Context(), disk.NewFileID(), io.MultiReader(strings.NewReader("part"), failingReader{cause}))
 
 	require.ErrorIs(t, err, cause)
 	entries, err := os.ReadDir(root)
@@ -54,11 +54,11 @@ func TestRemoveDeletesTheContents(t *testing.T) {
 	files, err := disk.New(t.TempDir())
 	require.NoError(t, err)
 	fileID := disk.NewFileID()
-	_, err = files.Write(fileID, strings.NewReader("x"))
+	_, err = files.Write(t.Context(), fileID, strings.NewReader("x"))
 	require.NoError(t, err)
 
-	require.NoError(t, files.Remove(fileID))
-	_, err = files.Open(fileID)
+	require.NoError(t, files.Remove(t.Context(), fileID))
+	_, err = files.Open(t.Context(), fileID)
 
 	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
@@ -67,7 +67,7 @@ func TestIdentifiersThatAreNotGeneratedUUIDsAreRefused(t *testing.T) {
 	files, err := disk.New(t.TempDir())
 	require.NoError(t, err)
 
-	_, err = files.Open("../../etc/passwd")
+	_, err = files.Open(t.Context(), "../../etc/passwd")
 
 	assert.ErrorIs(t, err, disk.ErrInvalidFileID)
 }
@@ -97,7 +97,7 @@ func TestFileIDsListsTheContentsWrittenBefore(t *testing.T) {
 	old, recent := disk.NewFileID(), disk.NewFileID()
 	writeOld(t, filepath.Join(root, old))
 	writeOld(t, filepath.Join(root, "notes.txt"))
-	_, err = files.Write(recent, strings.NewReader("x"))
+	_, err = files.Write(t.Context(), recent, strings.NewReader("x"))
 	require.NoError(t, err)
 
 	fileIDs, batches, err := collect(t.Context(), files, 10)
@@ -138,7 +138,7 @@ func TestRemovingEachBatchLeavesNoFileBehind(t *testing.T) {
 	err = files.FileIDs(t.Context(), time.Now().Add(-time.Hour), 100, func(batch []string) error {
 		largest = max(largest, len(batch))
 		for _, fileID := range batch {
-			if err := files.Remove(fileID); err != nil {
+			if err := files.Remove(t.Context(), fileID); err != nil {
 				return err
 			}
 		}

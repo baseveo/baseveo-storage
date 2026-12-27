@@ -79,7 +79,7 @@ func (files *Files) tryWriting() error {
 
 // Write copies content to a temporary file, then renames it into place, so a reader never sees
 // a partly written file and a failed upload leaves nothing behind.
-func (files *Files) Write(fileID string, content io.Reader) (int64, error) {
+func (files *Files) Write(_ context.Context, fileID string, content io.Reader) (int64, error) {
 	target, err := files.path(fileID)
 	if err != nil {
 		return 0, err
@@ -105,7 +105,7 @@ func (files *Files) Write(fileID string, content io.Reader) (int64, error) {
 }
 
 // Open opens the contents of fileID for reading.
-func (files *Files) Open(fileID string) (io.ReadSeekCloser, error) {
+func (files *Files) Open(_ context.Context, fileID string) (io.ReadSeekCloser, error) {
 	target, err := files.path(fileID)
 	if err != nil {
 		return nil, err
@@ -114,7 +114,7 @@ func (files *Files) Open(fileID string) (io.ReadSeekCloser, error) {
 }
 
 // Remove deletes the contents of fileID.
-func (files *Files) Remove(fileID string) error {
+func (files *Files) Remove(_ context.Context, fileID string) error {
 	target, err := files.path(fileID)
 	if err != nil {
 		return err

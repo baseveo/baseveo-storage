@@ -37,8 +37,8 @@ type OrphanReport struct {
 
 // RemoveOrphanFiles deletes the contents that no object points to, and the leftovers of
 // interrupted uploads, when they were written more than an hour ago. A hard stop between
-// writing a file and recording it, or a removal that failed, leaves such files on disk, where
-// nobody can reach them.
+// writing a file and recording it, or a removal that failed, leaves such files behind, where
+// nobody can reach them. Those whose removal is scheduled are left to RemoveDeletedFiles.
 //
 // It goes through the files by batches, and holds one in memory. A file is only deleted once the
 // metadata has answered that nothing points to it: when it cannot answer, the whole batch stays.
@@ -76,7 +76,7 @@ func (service *Service) RemoveOrphanFiles(ctx context.Context) (OrphanReport, er
 		failures = 0
 		report.Checked += len(batch)
 		for _, fileID := range unused {
-			switch err := service.files.Remove(fileID); {
+			switch err := service.files.Remove(ctx, fileID); {
 			case err == nil:
 				report.Removed++
 			case !errors.Is(err, fs.ErrNotExist):

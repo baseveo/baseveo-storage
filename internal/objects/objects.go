@@ -85,7 +85,7 @@ type Object struct {
 	CreatedAt    time.Time       `json:"created_at"`
 	UpdatedAt    time.Time       `json:"updated_at"`
 	// FileID names the contents in the Files store. It changes on every upload, so a
-	// replaced file can be removed once the new metadata is committed, and it is the ETag.
+	// replaced file stays whole for the downloads under way, and it is the ETag.
 	FileID string `json:"-"`
 }
 
@@ -152,17 +152,29 @@ type Metadata interface {
 	// UseUploadToken deletes the token with hash and returns it; ErrInvalidSignature if there is
 	// none or it expired before now.
 	UseUploadToken(ctx context.Context, hash []byte, now time.Time) (UploadToken, error)
-	// UnusedFileIDs returns those of fileIDs that no object points to, whoever asks.
+	// UnusedFileIDs returns those of fileIDs that no object points to and whose removal is not
+	// scheduled, whoever asks.
 	UnusedFileIDs(ctx context.Context, fileIDs []string) ([]string, error)
+	// ScheduleRemovals records contents that no object points to any more, to delete from
+	// removeAfter on.
+	ScheduleRemovals(ctx context.Context, fileIDs []string, removeAfter time.Time) error
+	// DueRemovals returns the next limit contents to delete by now, in order after after ("" for
+	// the first ones), without any that an object points to.
+	DueRemovals(ctx context.Context, now time.Time, after string, limit int) ([]string, error)
+	// ForgetRemovals drops contents from the schedule, once they are deleted.
+	ForgetRemovals(ctx context.Context, fileIDs []string) error
 }
 
 // Files keeps file contents under opaque identifiers.
 type Files interface {
 	// Write stores content under fileID and returns its size. It stores nothing if content
 	// fails to read, for example because it is larger than allowed.
-	Write(fileID string, content io.Reader) (int64, error)
-	Open(fileID string) (io.ReadSeekCloser, error)
-	Remove(fileID string) error
+	Write(ctx context.Context, fileID string, content io.Reader) (int64, error)
+	// Open gives the contents of fileID, or an fs.ErrNotExist error. ctx must last until they
+	// are read: its end may interrupt the reads.
+	Open(ctx context.Context, fileID string) (io.ReadSeekCloser, error)
+	// Remove deletes the contents of fileID, with an fs.ErrNotExist error if there are none.
+	Remove(ctx context.Context, fileID string) error
 	// FileIDs calls visit with the identifiers of the contents last written before before, at
 	// most batchSize at a time, until ctx ends or visit fails. visit may remove these contents,
 	// but must not keep the slice.

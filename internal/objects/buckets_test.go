@@ -142,7 +142,7 @@ func TestEmptyingABucketPassesOverWhatTheCallerMayNotDelete(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, deleted)
 	assert.NotContains(t, fixture.metadata.objects, "avatars/zebra.txt")
-	assert.Contains(t, fixture.files.removed, "file-1")
+	assert.Contains(t, fixture.metadata.removals, "file-1")
 	assert.Len(t, fixture.metadata.objects, 1000)
 }
 

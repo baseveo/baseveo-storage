@@ -84,9 +84,7 @@ func (service *Service) EmptyBucket(ctx context.Context, caller Caller, id strin
 		if err != nil {
 			return deleted, err
 		}
-		for _, object := range batch {
-			service.remove(object.FileID)
-		}
+		service.removeLater(ctx, fileIDsOf(batch)...)
 		deleted += len(batch)
 		if next == "" {
 			return deleted, nil

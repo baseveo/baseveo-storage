@@ -25,6 +25,7 @@ import (
 	"github.com/baseveo/baseveo-storage/internal/health"
 	"github.com/baseveo/baseveo-storage/internal/objects"
 	"github.com/baseveo/baseveo-storage/internal/postgres"
+	"github.com/baseveo/baseveo-storage/internal/s3"
 )
 
 // version is set at build time (-ldflags "-X main.version=v1.2.3") by the release image, and
@@ -60,6 +61,25 @@ func main() {
 	}
 }
 
+// checkedFiles is a store that can tell whether it works.
+type checkedFiles interface {
+	objects.Files
+	Check(ctx context.Context) error
+}
+
+// openFiles returns the store of the settings. A remote one may be out of reach at start: /readyz
+// tells, and the service recovers with it.
+func openFiles(settings config.Config) (checkedFiles, error) {
+	local, err := disk.New(settings.StoragePath)
+	if err != nil {
+		return nil, err
+	}
+	if settings.Backend == config.BackendS3 {
+		return s3.New(s3.Settings(settings.S3), local), nil
+	}
+	return local, nil
+}
+
 func run() error {
 	settings, err := config.Load(os.LookupEnv)
 	if err != nil {
@@ -87,7 +107,7 @@ func run() error {
 		return fmt.Errorf("DATABASE_URL: %w", err)
 	}
 
-	files, err := disk.New(settings.StoragePath)
+	files, err := openFiles(settings)
 	if err != nil {
 		return err
 	}
@@ -133,7 +153,7 @@ func run() error {
 
 	serverErrors := make(chan error, 1)
 	go func() {
-		slog.Info("listening", "address", address, "storage_path", settings.StoragePath)
+		slog.Info("listening", "address", address, "backend", settings.Backend, "storage_path", settings.StoragePath)
 		serverErrors <- server.ListenAndServe()
 	}()
 

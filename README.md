@@ -1,6 +1,6 @@
 # baseveo-storage
 
-File storage in buckets. The content is on disk; the metadata is in Postgres, where privileges and row level security (RLS) policies decide who reads, writes or deletes each file.
+File storage in buckets. The content is on disk, or in an S3 bucket; the metadata is in Postgres, where privileges and row level security (RLS) policies decide who reads, writes or deletes each file.
 
 Part of [Baseveo](https://github.com/Baseveo), an open source backend-as-a-service platform.
 
@@ -155,16 +155,41 @@ From 1.0.0, what this section lists keeps working within a major version: polici
 | `DATABASE_URL` | required | The login role requests run from: `NOINHERIT`, a member of `anon`, `authenticated` and `service_role` and of nothing else, owning nothing (checked at start-up). A `RESET ROLE` in a project's policy then stops at this role. `baseveo-infra` creates it as `baseveo_authenticator`; the `baseveo-rest` README shows the two statements |
 | `OWNER_DATABASE_URL` | required | The owner of the `storage` schema (`baseveo_platform` in `baseveo-infra`): runs the migrations, and the service's own queries that run no project SQL (signed links, upload tokens, public files, orphan files). On first start it needs the right to create the request roles. When it is not the owner of the database, it must be a member of it: the migrations hand `storage.objects` to the database owner, who writes the project's policies |
 | `GATEWAY_SECRET` | required | The service's own secret, which the gateway sends in `X-Baseveo-Gateway-Secret`; at least 32 bytes. Without it, every route except `/healthz` and `/readyz` answers 401 |
-| `STORAGE_PATH` | `/data` | Folder for file contents |
+| `STORAGE_BACKEND` | `disk` | Where file contents are kept: `disk`, or `s3` for a [remote store](#remote-store) |
+| `STORAGE_PATH` | `/data` | Folder for file contents, or with `s3` for the uploads on their way to the bucket |
 | `MAX_FILE_SIZE` | `52428800` (50 MiB) | Maximum file size, in bytes |
 | `STATEMENT_TIMEOUT` | `10s` | Maximum duration of an SQL query |
 | `PORT` | `8004` | Listening port |
 
-When a file is replaced or deleted, nobody can reach its former contents any more, but they stay in `STORAGE_PATH` for an hour, so that a download under way ends whole. The service looks every 5 minutes for those to delete, listed in the internal table `storage.file_removals`. Their space is therefore free a little over an hour later, or at the next start if the service is stopped meanwhile. A file that cannot be deleted stays listed, is tried again each time, and logs `deleted files not all removed`.
+### Remote store
 
-At start, then once a day, the service also deletes the orphan files in `STORAGE_PATH` written more than an hour ago: contents no object points to, left by a hard stop between writing a file and recording it or by a removal that could not be listed, and the temporary files of interrupted uploads. The hour spares an upload in progress, which writes its file before recording its row.
+With `STORAGE_BACKEND=s3`, contents are kept in a bucket that speaks the S3 protocol, and the API answers the same. The service refuses to start when a required variable is missing or badly written.
 
-The search reads the directory progressively and asks the database about 1000 files at a time, so its memory does not grow with the number of files. A file is only deleted once the database has answered that nothing points to it: when a query fails or takes more than 30 seconds, its 1000 files stay, and the search goes on with the next ones, or gives up after 3 failures in a row. A file that cannot be deleted does not keep the others from being so. A stop of the service interrupts the search between two batches; the one at the next start goes through all the files again.
+| Variable | Default | Role |
+| --- | --- | --- |
+| `S3_ENDPOINT` | AWS | URL of the store, without the bucket. `https://<account>.r2.cloudflarestorage.com` for Cloudflare R2 |
+| `S3_REGION` | required | Region of the bucket; `auto` for R2 |
+| `S3_BUCKET` | required | The bucket, which must exist and stay private |
+| `S3_PREFIX` | none | Folder for the files in the bucket, such as `baseveo/` |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | required | Credentials limited to this bucket: list it and its unfinished uploads, read, write and delete its files |
+
+- **One database per bucket and prefix.** The service deletes the files that its database does not know: two Baseveo that share a bucket and a prefix would delete each other's.
+- **Changing the store moves nothing.** The files already sent stay where they are, and answer 404 until they are copied. There is no copy command yet.
+- **Tested with** [Versity S3 Gateway](https://github.com/versity/versitygw) only. AWS S3 and Cloudflare R2 are the targets, but have not been tested yet.
+- An upload is first received whole in `STORAGE_PATH`, which needs room for the uploads in progress, then sent with a checksum. Over 16 MiB, it goes in parts, one after the other. Sending it may take 50 minutes at most.
+- A download reads the bucket through the service, which checks the policies. If the connection to the bucket breaks, it goes on from the same byte.
+- In a bucket with versions, a deleted file stays as an old version, and is paid for, until a lifecycle rule of the bucket deletes it.
+- Backups of the database do not hold the files of the bucket.
+
+### Deleted and orphan files
+
+Below, the store is `STORAGE_PATH`, or the bucket.
+
+When a file is replaced or deleted, nobody can reach its former contents any more, but they stay in the store for an hour, so that a download under way ends whole. The service looks every 5 minutes for those to delete, listed in the internal table `storage.file_removals`. Their space is therefore free a little over an hour later, or at the next start if the service is stopped meanwhile. A file that cannot be deleted stays listed, is tried again each time, and logs `deleted files not all removed`.
+
+At start, then once a day, the service also deletes the orphan files of the store written more than an hour ago: contents no object points to, left by a hard stop between writing a file and recording it or by a removal that could not be listed, and the temporary files, or the parts already in the bucket, of interrupted uploads. The hour spares an upload in progress, which writes its file before recording its row.
+
+The search lists the store progressively and asks the database about 1000 files at a time, so its memory does not grow with the number of files. A file is only deleted once the database has answered that nothing points to it: when a query fails or takes more than 30 seconds, its 1000 files stay, and the search goes on with the next ones, or gives up after 3 failures in a row. A file that cannot be deleted does not keep the others from being so. A stop of the service interrupts the search between two batches; the one at the next start goes through all the files again.
 
 Each search that removed files, failed or was interrupted logs a line:
 
@@ -173,15 +198,17 @@ Each search that removed files, failed or was interrupted logs a line:
 | `checked` | contents looked up in the database |
 | `removed` | files deleted, temporary ones included |
 | `skipped` | contents left alone because the database did not answer |
-| `failed` | orphans the service could not delete: check the owner and the permissions of the files in `STORAGE_PATH` |
+| `failed` | orphans the service could not delete: check the owner and the permissions of the files in `STORAGE_PATH`, or the permissions of the credentials on the bucket |
 | `duration` | time taken |
 | `error` | the first failure, with `orphan files not all removed` |
 
 `skipped` and `failed` files only take up space: the next search tries again. `go test -tags integration -run '^$' -bench FileIDs ./internal/disk` measures the time and memory on directories of 10,000 and 100,000 files.
 
+### Health
+
 `GET /healthz` answers without the gateway secret: `{"service":"storage","status":"ok","version"}`, the version being the release tag, or `dev` for a local build. Through the gateway: `GET /storage/v1/healthz` with an API key.
 
-`GET /readyz` says whether the service can serve requests now, where `/healthz` only says that its process runs. It answers 200, or 503 when the database does not answer or `STORAGE_PATH` cannot be written: `{"service":"storage","status":"unavailable","version":"v1.2.3","checks":{"database":"ready","files":"unavailable"}}`. The reason is in the service's log (`not ready`, then `ready again`), never in the answer. The service recovers by itself: restarting it would not help. The checks last 2 seconds at most, and nothing listens before the migrations are applied. In the image, `/storage healthcheck` asks for it and exits with 1 when the service is not ready.
+`GET /readyz` says whether the service can serve requests now, where `/healthz` only says that its process runs. It answers 200, or 503 when the database does not answer, `STORAGE_PATH` cannot be written, or the bucket does not answer or refuses the credentials: `{"service":"storage","status":"unavailable","version":"v1.2.3","checks":{"database":"ready","files":"unavailable"}}`. The reason is in the service's log (`not ready`, then `ready again`), never in the answer. The service recovers by itself: restarting it would not help. The checks last 2 seconds at most, and nothing listens before the migrations are applied. In the image, `/storage healthcheck` asks for it and exits with 1 when the service is not ready.
 
 Postgres 18 at minimum: replacing a file reads the old ID with `RETURNING old.file_id`.
 
@@ -195,12 +222,16 @@ make check
 
 Runs golangci-lint, the unit tests (with the race detector) then the build.
 
-Integration tests: metadata on a throwaway Postgres as a superuser (they create roles, among them the `storage_tests_login` login role requests run from, and drop the `storage` schema), disk in temporary folders:
+Integration tests: metadata on a throwaway Postgres as a superuser (they create roles, among them the `storage_tests_login` login role requests run from, and drop the `storage` schema), disk in temporary folders, remote store on a throwaway S3 server. Without its variables, a part is skipped:
 
 ```bash
 docker run -d --rm --name baseveo-storage-test-db -e POSTGRES_PASSWORD=test -p 127.0.0.1:55464:5432 postgres:18
-BASEVEO_STORAGE_TEST_DATABASE_URL='postgres://postgres:test@127.0.0.1:55464/postgres?sslmode=disable' make test-integration
-docker stop baseveo-storage-test-db
+docker run -d --rm --name baseveo-storage-test-s3 -e ROOT_ACCESS_KEY=test-key -e ROOT_SECRET_KEY=test-value -p 127.0.0.1:55470:7070 --tmpfs /data versity/versitygw:v1.12.0 posix /data
+export BASEVEO_STORAGE_TEST_DATABASE_URL='postgres://postgres:test@127.0.0.1:55464/postgres?sslmode=disable'
+export BASEVEO_STORAGE_TEST_S3_ENDPOINT=http://127.0.0.1:55470 BASEVEO_STORAGE_TEST_S3_REGION=us-east-1 BASEVEO_STORAGE_TEST_S3_BUCKET=baseveo-tests
+export BASEVEO_STORAGE_TEST_S3_ACCESS_KEY_ID=test-key BASEVEO_STORAGE_TEST_S3_SECRET_ACCESS_KEY=test-value
+make test-integration
+docker stop baseveo-storage-test-db baseveo-storage-test-s3
 ```
 
 ## Planned work

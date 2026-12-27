@@ -69,12 +69,18 @@ func (files *Files) Check(ctx context.Context) error {
 // tryWriting writes a byte to a temporary file and removes it. If a hard stop leaves the file
 // behind, RemoveUnfinished deletes it.
 func (files *Files) tryWriting() error {
-	file, err := os.CreateTemp(files.root, temporaryPrefix+"*")
+	file, err := files.CreateTemporary()
 	if err != nil {
 		return fmt.Errorf("create a file: %w", err)
 	}
 	_, err = file.Write([]byte{0})
 	return errors.Join(err, file.Close(), os.Remove(file.Name()))
+}
+
+// CreateTemporary creates an empty file for an upload in progress. The caller closes and removes
+// it; RemoveUnfinished deletes the ones left behind.
+func (files *Files) CreateTemporary() (*os.File, error) {
+	return os.CreateTemp(files.root, temporaryPrefix+"*")
 }
 
 // Write copies content to a temporary file, then renames it into place, so a reader never sees
@@ -84,7 +90,7 @@ func (files *Files) Write(_ context.Context, fileID string, content io.Reader) (
 	if err != nil {
 		return 0, err
 	}
-	temporary, err := os.CreateTemp(files.root, temporaryPrefix+"*")
+	temporary, err := files.CreateTemporary()
 	if err != nil {
 		return 0, fmt.Errorf("create temporary file: %w", err)
 	}
@@ -129,7 +135,7 @@ func (files *Files) Remove(_ context.Context, fileID string) error {
 // it returns as is; a file it cannot examine is left out, and reported once the others are done.
 func (files *Files) FileIDs(ctx context.Context, before time.Time, batchSize int, visit func(fileIDs []string) error) error {
 	batch := make([]string, 0, batchSize)
-	unread, err := files.walk(ctx, before, fileIDPattern.MatchString, func(name string) error {
+	unread, err := files.walk(ctx, before, IsFileID, func(name string) error {
 		batch = append(batch, name)
 		if len(batch) < batchSize {
 			return nil
@@ -226,8 +232,11 @@ func (files *Files) walk(ctx context.Context, before time.Time, wanted func(name
 	}
 }
 
+// IsFileID tells whether fileID has the form of the identifiers NewFileID returns.
+func IsFileID(fileID string) bool { return fileIDPattern.MatchString(fileID) }
+
 func (files *Files) path(fileID string) (string, error) {
-	if !fileIDPattern.MatchString(fileID) {
+	if !IsFileID(fileID) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidFileID, fileID)
 	}
 	return filepath.Join(files.root, fileID), nil

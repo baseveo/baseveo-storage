@@ -173,7 +173,8 @@ type Files interface {
 	// Open gives the contents of fileID, or an fs.ErrNotExist error. ctx must last until they
 	// are read: its end may interrupt the reads.
 	Open(ctx context.Context, fileID string) (io.ReadSeekCloser, error)
-	// Remove deletes the contents of fileID, with an fs.ErrNotExist error if there are none.
+	// Remove deletes the contents of fileID. If there are none, it returns an fs.ErrNotExist
+	// error, or nil when the store cannot tell.
 	Remove(ctx context.Context, fileID string) error
 	// FileIDs calls visit with the identifiers of the contents last written before before, at
 	// most batchSize at a time, until ctx ends or visit fails. visit may remove these contents,

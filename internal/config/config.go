@@ -4,6 +4,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -11,6 +13,15 @@ import (
 )
 
 const defaultMaxFileSize = 50 << 20
+
+// Where file contents are kept.
+const (
+	BackendDisk = "disk"
+	BackendS3   = "s3"
+)
+
+// prefixPattern accepts folders such as baseveo/ or projects/one/.
+var prefixPattern = regexp.MustCompile(`^([A-Za-z0-9._-]+/)*$`)
 
 // Config holds the storage service settings.
 type Config struct {
@@ -22,10 +33,27 @@ type Config struct {
 	// for the service's own queries, which run no project SQL.
 	OwnerDatabaseURL string
 	// GatewaySecret is what the gateway sends to show that a request comes from it.
-	GatewaySecret    string
-	StoragePath      string
+	GatewaySecret string
+	// Backend is BackendDisk or BackendS3.
+	Backend string
+	// StoragePath is the folder of the contents, or with BackendS3 of the uploads on their way.
+	StoragePath string
+	// S3 is empty without BackendS3.
+	S3               S3
 	MaxFileSize      int64
 	StatementTimeout time.Duration
+}
+
+// S3 says where the bucket is and who reaches it.
+type S3 struct {
+	// Endpoint is the URL of the store, or empty for AWS.
+	Endpoint string
+	Region   string
+	Bucket   string
+	// Prefix starts the key of every file: empty, or a folder that ends with a slash.
+	Prefix          string
+	AccessKeyID     string
+	SecretAccessKey string
 }
 
 // Port returns the port the service listens on. It needs no other setting, for the healthcheck
@@ -43,6 +71,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		DatabaseURL:      valueOr(lookup, "DATABASE_URL", ""),
 		OwnerDatabaseURL: valueOr(lookup, "OWNER_DATABASE_URL", ""),
 		GatewaySecret:    valueOr(lookup, "GATEWAY_SECRET", ""),
+		Backend:          valueOr(lookup, "STORAGE_BACKEND", BackendDisk),
 		StoragePath:      valueOr(lookup, "STORAGE_PATH", "/data"),
 	}
 	if settings.DatabaseURL == "" {
@@ -53,6 +82,16 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if len(settings.GatewaySecret) < gatewayauth.MinimumSecretBytes {
 		problems = append(problems, fmt.Errorf("GATEWAY_SECRET must be at least %d bytes", gatewayauth.MinimumSecretBytes))
+	}
+
+	switch settings.Backend {
+	case BackendDisk:
+	case BackendS3:
+		s3, s3Problems := loadS3(lookup)
+		settings.S3 = s3
+		problems = append(problems, s3Problems...)
+	default:
+		problems = append(problems, errors.New("STORAGE_BACKEND must be disk or s3"))
 	}
 
 	maxFileSize, err := strconv.ParseInt(valueOr(lookup, "MAX_FILE_SIZE", strconv.Itoa(defaultMaxFileSize)), 10, 64)
@@ -71,6 +110,46 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.Join(problems...)
 	}
 	return settings, nil
+}
+
+// loadS3 never quotes a value in a problem: a secret may have been pasted in the wrong variable.
+func loadS3(lookup func(string) (string, bool)) (S3, []error) {
+	settings := S3{
+		Endpoint:        valueOr(lookup, "S3_ENDPOINT", ""),
+		Region:          valueOr(lookup, "S3_REGION", ""),
+		Bucket:          valueOr(lookup, "S3_BUCKET", ""),
+		Prefix:          valueOr(lookup, "S3_PREFIX", ""),
+		AccessKeyID:     valueOr(lookup, "S3_ACCESS_KEY_ID", ""),
+		SecretAccessKey: valueOr(lookup, "S3_SECRET_ACCESS_KEY", ""),
+	}
+	var problems []error
+	for _, required := range []struct{ name, value string }{
+		{"S3_REGION", settings.Region},
+		{"S3_BUCKET", settings.Bucket},
+		{"S3_ACCESS_KEY_ID", settings.AccessKeyID},
+		{"S3_SECRET_ACCESS_KEY", settings.SecretAccessKey},
+	} {
+		if required.value == "" {
+			problems = append(problems, fmt.Errorf("%s is required when STORAGE_BACKEND is s3", required.name))
+		}
+	}
+	if settings.Endpoint != "" && !isOrigin(settings.Endpoint) {
+		problems = append(problems, errors.New("S3_ENDPOINT must be a URL such as https://s3.example.com, without credentials, path or query"))
+	}
+	if !prefixPattern.MatchString(settings.Prefix) {
+		problems = append(problems, errors.New("S3_PREFIX must end with a slash and not start with one, such as baseveo/"))
+	}
+	return settings, problems
+}
+
+// isOrigin tells whether text is an http or https URL with a host and nothing after it.
+func isOrigin(text string) bool {
+	address, err := url.Parse(text)
+	if err != nil || address.Host == "" || (address.Scheme != "http" && address.Scheme != "https") {
+		return false
+	}
+	return *address == url.URL{Scheme: address.Scheme, Host: address.Host} ||
+		*address == url.URL{Scheme: address.Scheme, Host: address.Host, Path: "/"}
 }
 
 func valueOr(lookup func(string) (string, bool), name, fallback string) string {

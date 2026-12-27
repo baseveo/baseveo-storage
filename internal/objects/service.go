@@ -188,16 +188,28 @@ func (service *Service) sizeLimit(bucket Bucket) int64 {
 // write stores content under a new file ID, refusing it once it passes limit bytes.
 func (service *Service) write(ctx context.Context, content io.Reader, limit int64) (string, int64, error) {
 	fileID := service.newFileID()
-	// One byte more than allowed tells a file at the limit from one over it.
-	size, err := service.files.Write(ctx, fileID, io.LimitReader(content, limit+1))
+	size, err := service.files.Write(ctx, fileID, &limitedContent{content: content, limit: limit})
 	if err != nil {
 		return "", 0, err
 	}
-	if size > limit {
-		service.remove(ctx, fileID)
-		return "", 0, &FileTooLargeError{Limit: limit}
-	}
 	return fileID, size, nil
+}
+
+// limitedContent fails with a FileTooLargeError past limit bytes, so that the store drops the file
+// before it keeps it.
+type limitedContent struct {
+	content io.Reader
+	limit   int64
+	read    int64
+}
+
+func (limited *limitedContent) Read(buffer []byte) (int, error) {
+	n, err := limited.content.Read(buffer)
+	limited.read += int64(n)
+	if limited.read > limited.limit {
+		return 0, &FileTooLargeError{Limit: limited.limit}
+	}
+	return n, err
 }
 
 func (service *Service) open(ctx context.Context, object Object) (Object, io.ReadSeekCloser, error) {

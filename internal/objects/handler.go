@@ -143,7 +143,7 @@ func (handler *Handler) serveFile(writer http.ResponseWriter, request *http.Requ
 		headers.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	}
 	// ServeContent answers HEAD, Range, If-None-Match and If-Modified-Since requests too.
-	http.ServeContent(&rangeErrorWriter{ResponseWriter: writer}, request, object.Name, object.UpdatedAt, file)
+	http.ServeContent(&downloadErrorWriter{ResponseWriter: writer, handler: handler, request: request}, request, object.Name, object.UpdatedAt, file)
 }
 
 // errorResponse is the error format every service shares: error and message always, the other
@@ -216,9 +216,16 @@ func (handler *Handler) writeFailure(writer http.ResponseWriter, request *http.R
 	case errors.Is(err, ErrPermissionDenied):
 		writeError(writer, http.StatusForbidden, errorResponse{Error: "permission_denied", Message: err.Error()})
 	default:
-		handler.logger.ErrorContext(request.Context(), "request failed", "method", request.Method, "path", request.URL.Path, "error", err)
-		writeError(writer, http.StatusInternalServerError, errorResponse{Error: "internal_error", Message: "internal error"})
+		handler.logFailure(request, err)
+		writeError(writer, http.StatusInternalServerError, internalFailure)
 	}
+}
+
+// internalFailure tells the client nothing of the cause, which logFailure writes to the log.
+var internalFailure = errorResponse{Error: "internal_error", Message: "internal error"}
+
+func (handler *Handler) logFailure(request *http.Request, err error) {
+	handler.logger.ErrorContext(request.Context(), "request failed", "method", request.Method, "path", request.URL.Path, "error", err)
 }
 
 func writeError(writer http.ResponseWriter, status int, response errorResponse) {

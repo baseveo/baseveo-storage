@@ -99,6 +99,7 @@ Error format: `{"error", "message"}`, plus optional fields that only appear when
 | `already_exists` | 409 | `bucket_exists`, `object_exists` (send `X-Upsert: true` to replace) |
 | `bucket_not_empty` | 409 | |
 | `file_too_large` | 413 | |
+| `precondition_failed` | 412 | none; `parameter` is the header that was not met, `If-Match` or `If-Unmodified-Since` |
 | `range_not_satisfiable` | 416 | none; `parameter` is `Range`, and `Content-Range` gives the size of the file when the range starts after its end |
 
 ## Granting access to files

@@ -36,17 +36,17 @@ func (service *Service) Copy(ctx context.Context, caller Caller, from, to Locati
 	if err := service.checkFits(ctx, source, to.Bucket); err != nil {
 		return Object{}, err
 	}
-	_, contents, err := service.open(source)
+	_, contents, err := service.open(ctx, source)
 	if err != nil {
 		return Object{}, err
 	}
-	fileID, size, err := service.write(contents, source.Size)
+	fileID, size, err := service.write(ctx, contents, source.Size)
 	closeErr := contents.Close()
 	if err != nil {
 		return Object{}, err
 	}
 	if closeErr != nil {
-		service.remove(fileID)
+		service.remove(ctx, fileID)
 		return Object{}, fmt.Errorf("close contents of %s/%s: %w", from.Bucket, from.Name, closeErr)
 	}
 	copied, _, err := service.metadata.PutObject(ctx, caller, Object{
@@ -54,7 +54,7 @@ func (service *Service) Copy(ctx context.Context, caller Caller, from, to Locati
 		CacheControl: source.CacheControl, UserMetadata: source.UserMetadata, FileID: fileID,
 	}, false)
 	if err != nil {
-		service.remove(fileID)
+		service.remove(ctx, fileID)
 		return Object{}, err
 	}
 	return copied, nil
@@ -77,9 +77,7 @@ func (service *Service) DeleteMany(ctx context.Context, caller Caller, bucket st
 	if err != nil {
 		return nil, err
 	}
-	for _, object := range deleted {
-		service.remove(object.FileID)
-	}
+	service.removeLater(ctx, fileIDsOf(deleted)...)
 	return deleted, nil
 }
 

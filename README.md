@@ -160,7 +160,9 @@ From 1.0.0, what this section lists keeps working within a major version: polici
 | `STATEMENT_TIMEOUT` | `10s` | Maximum duration of an SQL query |
 | `PORT` | `8004` | Listening port |
 
-At start, then once a day, the service deletes the orphan files in `STORAGE_PATH` written more than an hour ago: contents no object points to, left by a hard stop between writing a file and recording it or by a removal that failed, and the temporary files of interrupted uploads. The hour spares an upload in progress, which writes its file before recording its row.
+When a file is replaced or deleted, nobody can reach its former contents any more, but they stay in `STORAGE_PATH` for an hour, so that a download under way ends whole. The service looks every 5 minutes for those to delete, listed in the internal table `storage.file_removals`. Their space is therefore free a little over an hour later, or at the next start if the service is stopped meanwhile. A file that cannot be deleted stays listed, is tried again each time, and logs `deleted files not all removed`.
+
+At start, then once a day, the service also deletes the orphan files in `STORAGE_PATH` written more than an hour ago: contents no object points to, left by a hard stop between writing a file and recording it or by a removal that could not be listed, and the temporary files of interrupted uploads. The hour spares an upload in progress, which writes its file before recording its row.
 
 The search reads the directory progressively and asks the database about 1000 files at a time, so its memory does not grow with the number of files. A file is only deleted once the database has answered that nothing points to it: when a query fails or takes more than 30 seconds, its 1000 files stay, and the search goes on with the next ones, or gives up after 3 failures in a row. A file that cannot be deleted does not keep the others from being so. A stop of the service interrupts the search between two batches; the one at the next start goes through all the files again.
 

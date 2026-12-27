@@ -93,7 +93,7 @@ func (service *Service) DownloadSigned(ctx context.Context, location Location, t
 	if err != nil {
 		return Object{}, nil, err
 	}
-	return service.open(object)
+	return service.open(ctx, object)
 }
 
 // SignUpload returns a link that uploads one file at location, once, within two hours, with the

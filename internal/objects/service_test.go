@@ -37,8 +37,8 @@ func TestUploadDefaultsToBinaryContent(t *testing.T) {
 	assert.Equal(t, "application/octet-stream", object.ContentType)
 }
 
-func TestReplacingAnObjectRemovesTheOldContents(t *testing.T) {
-	service, _, files := newService()
+func TestReplacingAnObjectSchedulesTheRemovalOfTheOldContents(t *testing.T) {
+	service, metadata, files := newService()
 	_, _, err := service.Upload(t.Context(), alice, objects.UploadRequest{Location: objects.Location{Bucket: "avatars", Name: "me.png"}, ContentType: "image/png", Content: strings.NewReader("old"), Replace: false})
 	require.NoError(t, err)
 
@@ -46,7 +46,8 @@ func TestReplacingAnObjectRemovesTheOldContents(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.False(t, created)
-	assert.Equal(t, []string{"file-1"}, files.removed)
+	assert.Contains(t, metadata.removals, "file-1")
+	assert.NotContains(t, metadata.removals, "file-2")
 	assert.Equal(t, []byte("new"), files.contents["file-2"])
 }
 
@@ -155,8 +156,8 @@ func TestDownloadReportsContentsDeletedInTheMeantimeAsNotFound(t *testing.T) {
 	require.ErrorIs(t, err, objects.ErrNotFound)
 }
 
-func TestDeleteRemovesTheContentsAfterTheDescription(t *testing.T) {
-	service, metadata, files := newService()
+func TestDeleteRemovesTheDescriptionAndSchedulesTheRemovalOfTheContents(t *testing.T) {
+	service, metadata, _ := newService()
 	_, _, err := service.Upload(t.Context(), alice, objects.UploadRequest{Location: objects.Location{Bucket: "avatars", Name: "me.png"}, ContentType: "", Content: strings.NewReader("x"), Replace: false})
 	require.NoError(t, err)
 
@@ -164,7 +165,7 @@ func TestDeleteRemovesTheContentsAfterTheDescription(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Empty(t, metadata.objects)
-	assert.Equal(t, []string{"file-1"}, files.removed)
+	assert.Contains(t, metadata.removals, "file-1")
 }
 
 func TestARefusedDeleteKeepsTheContents(t *testing.T) {

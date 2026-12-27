@@ -30,7 +30,7 @@ type Dependencies struct {
 }
 
 // Service keeps file contents and their metadata consistent: contents are written before the
-// metadata that points to them, and removed only after that metadata is gone.
+// metadata that points to them, and removed only some time after that metadata is gone.
 type Service struct {
 	metadata    Metadata
 	files       Files
@@ -94,7 +94,7 @@ func (service *Service) Upload(ctx context.Context, caller Caller, request Uploa
 		return Object{}, false, err
 	}
 
-	fileID, size, err := service.write(request.Content, service.sizeLimit(bucket))
+	fileID, size, err := service.write(ctx, request.Content, service.sizeLimit(bucket))
 	if err != nil {
 		return Object{}, false, err
 	}
@@ -108,12 +108,12 @@ func (service *Service) Upload(ctx context.Context, caller Caller, request Uploa
 		FileID:       fileID,
 	}, request.Replace)
 	if err != nil {
-		// Refused or failed: nothing points to the new contents.
-		service.remove(fileID)
+		// Refused or failed: nothing ever pointed to the new contents.
+		service.remove(ctx, fileID)
 		return Object{}, false, err
 	}
 	if replacedFileID != "" {
-		service.remove(replacedFileID)
+		service.removeLater(ctx, replacedFileID)
 	}
 	return stored, replacedFileID == "", nil
 }
@@ -127,7 +127,7 @@ func (service *Service) Download(ctx context.Context, caller Caller, location Lo
 	if err != nil {
 		return Object{}, nil, err
 	}
-	return service.open(object)
+	return service.open(ctx, object)
 }
 
 // DownloadPublic opens a file of a public bucket, for anyone.
@@ -139,7 +139,7 @@ func (service *Service) DownloadPublic(ctx context.Context, location Location) (
 	if err != nil {
 		return Object{}, nil, err
 	}
-	return service.open(object)
+	return service.open(ctx, object)
 }
 
 // Info describes a file the caller may read, without opening it.
@@ -159,7 +159,7 @@ func (service *Service) Delete(ctx context.Context, caller Caller, location Loca
 	if err != nil {
 		return Object{}, err
 	}
-	service.remove(object.FileID)
+	service.removeLater(ctx, object.FileID)
 	return object, nil
 }
 
@@ -186,22 +186,22 @@ func (service *Service) sizeLimit(bucket Bucket) int64 {
 }
 
 // write stores content under a new file ID, refusing it once it passes limit bytes.
-func (service *Service) write(content io.Reader, limit int64) (string, int64, error) {
+func (service *Service) write(ctx context.Context, content io.Reader, limit int64) (string, int64, error) {
 	fileID := service.newFileID()
 	// One byte more than allowed tells a file at the limit from one over it.
-	size, err := service.files.Write(fileID, io.LimitReader(content, limit+1))
+	size, err := service.files.Write(ctx, fileID, io.LimitReader(content, limit+1))
 	if err != nil {
 		return "", 0, err
 	}
 	if size > limit {
-		service.remove(fileID)
+		service.remove(ctx, fileID)
 		return "", 0, &FileTooLargeError{Limit: limit}
 	}
 	return fileID, size, nil
 }
 
-func (service *Service) open(object Object) (Object, io.ReadSeekCloser, error) {
-	file, err := service.files.Open(object.FileID)
+func (service *Service) open(ctx context.Context, object Object) (Object, io.ReadSeekCloser, error) {
+	file, err := service.files.Open(ctx, object.FileID)
 	if errors.Is(err, fs.ErrNotExist) {
 		// Deleted between reading the metadata and opening the contents.
 		return Object{}, nil, ErrNotFound
@@ -212,11 +212,13 @@ func (service *Service) open(object Object) (Object, io.ReadSeekCloser, error) {
 	return object, file, nil
 }
 
-// remove deletes contents nothing points to any more. A failure leaves an orphan file, which
+// remove deletes contents nothing ever pointed to, even if the client is gone. A failure leaves an orphan file, which
 // wastes space but cannot be reached, so the request still succeeds.
-func (service *Service) remove(fileID string) {
-	if err := service.files.Remove(fileID); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		service.logger.Error("orphan file left on disk", "file_id", fileID, "error", err)
+func (service *Service) remove(ctx context.Context, fileID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if err := service.files.Remove(ctx, fileID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		service.logger.ErrorContext(ctx, "orphan file left", "file_id", fileID, "error", err)
 	}
 }
 

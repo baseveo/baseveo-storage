@@ -36,6 +36,8 @@ const (
 	shutdownTimeout   = 10 * time.Second
 	// orphanSweepInterval spaces the searches for orphan files, after the one at start.
 	orphanSweepInterval = 24 * time.Hour
+	// removalInterval spaces the deletions of the files whose objects are gone.
+	removalInterval = 5 * time.Minute
 )
 
 func main() {
@@ -127,6 +129,7 @@ func run() error {
 	}
 
 	go removeOrphansPeriodically(signalContext, service, logger)
+	go removeDeletedPeriodically(signalContext, service, logger)
 
 	serverErrors := make(chan error, 1)
 	go func() {
@@ -169,6 +172,28 @@ func removeOrphansPeriodically(ctx context.Context, service *objects.Service, lo
 			logger.Error("orphan files not all removed, the next search tries again", append(attributes, "error", err)...)
 		case report.Removed > 0:
 			logger.Info("removed orphan files", attributes...)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// removeDeletedPeriodically deletes the contents of replaced and deleted objects, once the
+// downloads that may still read them had time to end.
+func removeDeletedPeriodically(ctx context.Context, service *objects.Service, logger *slog.Logger) {
+	ticker := time.NewTicker(removalInterval)
+	defer ticker.Stop()
+	for {
+		report, err := service.RemoveDeletedFiles(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			logger.Error("deleted files not all removed, the next pass tries again",
+				"removed", report.Removed, "failed", report.Failed, "error", err)
 		}
 		select {
 		case <-ctx.Done():

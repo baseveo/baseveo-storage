@@ -265,6 +265,14 @@ make test-integration
 docker stop baseveo-storage-test-db baseveo-storage-test-s3
 ```
 
+Large files and restores, with the real service behind the real gateway:
+
+```bash
+python3 scripts/check-stores.py
+```
+
+It builds this checkout and the gateway next to it (`--gateway` for another folder), and starts its own Postgres and S3 server in Docker. In a bucket, it checks a client that leaves in the middle of an upload, a hard stop, a server started before its database is restored, a backup older than the files, and an upload of more than 3 minutes over a slow link. On the local disk, it checks the same interruptions and restores. The slow upload takes about 4 minutes; without it, `--only disk --only s3` takes a few seconds. The `e2e` workflow runs it all.
+
 ## Planned work
 
 What is planned, and the known gaps, are described in the [issues of this repository](https://github.com/Baseveo/baseveo-storage/issues). This README describes only what exists.

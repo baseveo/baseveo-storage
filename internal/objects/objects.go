@@ -155,6 +155,8 @@ type Metadata interface {
 	// UnusedFileIDs returns those of fileIDs that no object points to and whose removal is not
 	// scheduled, whoever asks.
 	UnusedFileIDs(ctx context.Context, fileIDs []string) ([]string, error)
+	// StoreMark returns the identifier of the database, which a backup keeps.
+	StoreMark(ctx context.Context) (string, error)
 	// ScheduleRemovals records contents that no object points to any more, to delete from
 	// removeAfter on.
 	ScheduleRemovals(ctx context.Context, fileIDs []string, removeAfter time.Time) error

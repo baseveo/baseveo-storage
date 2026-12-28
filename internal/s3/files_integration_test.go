@@ -237,3 +237,33 @@ func TestStoreCheckTellsWhatIsWrong(t *testing.T) {
 		})
 	}
 }
+
+func TestStoreMarkIsWrittenOnce(t *testing.T) {
+	files, client, settings := setUp(t)
+	t.Cleanup(func() {
+		key := settings.Prefix + "baseveo-database"
+		_, err := client.DeleteObject(context.WithoutCancel(t.Context()), &awss3.DeleteObjectInput{Bucket: &settings.Bucket, Key: &key})
+		assert.NoError(t, err)
+	})
+	none, err := files.ReadMark(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, none)
+
+	// Several services start at the same time.
+	var group sync.WaitGroup
+	for index := range 8 {
+		replica := open(t, settings)
+		group.Go(func() { assert.NoError(t, replica.WriteMark(t.Context(), "mark-"+strings.Repeat("x", index))) })
+	}
+	group.Wait()
+	first, err := files.ReadMark(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, files.WriteMark(t.Context(), "late"))
+	second, err := files.ReadMark(t.Context())
+	require.NoError(t, err)
+
+	assert.Contains(t, first, "mark-")
+	assert.Equal(t, first, second)
+	// Never taken for a file.
+	assert.NoError(t, files.FileIDs(t.Context(), time.Now().Add(time.Hour), 10, func([]string) error { return errors.New("listed the mark") }))
+}

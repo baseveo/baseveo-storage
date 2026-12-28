@@ -73,6 +73,20 @@ func TestLoadReadsTheRemoteStore(t *testing.T) {
 		Endpoint: "https://s3.example.com", Region: "auto", Bucket: "files", Prefix: "projects/one/",
 		AccessKeyID: "test-key", SecretAccessKey: "test-value",
 	}, settings.S3)
+	assert.Nil(t, settings.MaxOrphans)
+}
+
+func TestLoadReadsTheOrphansToDelete(t *testing.T) {
+	for value, want := range map[string]config.OrphanLimit{
+		"0": {}, "1234": {Files: 1234}, "0%": {}, "2%": {Percent: 2}, "100%": {Percent: 100},
+	} {
+		t.Run(value, func(t *testing.T) {
+			settings, err := config.Load(lookupIn(s3Values(map[string]string{"S3_MAX_ORPHANS": value})))
+
+			require.NoError(t, err)
+			assert.Equal(t, &want, settings.MaxOrphans)
+		})
+	}
 }
 
 func TestLoadAcceptsTheOptionalSettingsOfTheRemoteStoreEmpty(t *testing.T) {
@@ -94,6 +108,9 @@ func TestLoadRefusesARemoteStoreItCannotUseWithoutQuotingIt(t *testing.T) {
 		{name: "endpoint with a bucket", variable: "S3_ENDPOINT", value: "https://s3.example.com/misplaced"},
 		{name: "endpoint with a query", variable: "S3_ENDPOINT", value: "https://s3.example.com?misplaced"},
 		{name: "prefix without its last slash", variable: "S3_PREFIX", value: "misplaced"},
+		{name: "orphans that are not a number", variable: "S3_MAX_ORPHANS", value: "misplaced"},
+		{name: "negative orphans", variable: "S3_MAX_ORPHANS", value: "-1"},
+		{name: "more than every file", variable: "S3_MAX_ORPHANS", value: "101%"},
 		{name: "prefix with a first slash", variable: "S3_PREFIX", value: "/misplaced/"},
 	}
 	for _, test := range tests {

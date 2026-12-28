@@ -26,6 +26,13 @@ func (metadata *Metadata) UnusedFileIDs(ctx context.Context, fileIDs []string) (
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// StoreMark returns the identifier of this database, as the service's own user.
+func (metadata *Metadata) StoreMark(ctx context.Context) (string, error) {
+	var mark string
+	err := metadata.service.QueryRow(ctx, "SELECT mark::text FROM storage.store_mark").Scan(&mark)
+	return mark, err
+}
+
 // GetSignedObject reads the description whose contents are fileID, as the service's own user:
 // the signature the service checked is the permission.
 func (metadata *Metadata) GetSignedObject(ctx context.Context, location objects.Location, fileID string) (objects.Object, error) {

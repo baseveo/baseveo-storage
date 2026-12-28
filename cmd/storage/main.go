@@ -67,6 +67,9 @@ type checkedFiles interface {
 	Check(ctx context.Context) error
 }
 
+// Without it, the search for orphan files would trust any database with the bucket.
+var _ objects.MarkedFiles = (*s3.Files)(nil)
+
 // openFiles returns the store of the settings. A remote one may be out of reach at start: /readyz
 // tells, and the service recovers with it.
 func openFiles(settings config.Config) (checkedFiles, error) {
@@ -120,6 +123,7 @@ func run() error {
 		// The gateway secret is the service's own, so signed URLs need no setting of their own.
 		SigningSecret: []byte(settings.GatewaySecret),
 		MaxFileSize:   settings.MaxFileSize,
+		MaxOrphans:    (*objects.OrphanLimit)(settings.MaxOrphans),
 		Now:           time.Now,
 		Logger:        logger,
 	})
@@ -188,6 +192,8 @@ func removeOrphansPeriodically(ctx context.Context, service *objects.Service, lo
 		case ctx.Err() != nil:
 			logger.Info("search for orphan files interrupted, it starts over with the service", attributes...)
 			return
+		case errors.Is(err, objects.ErrOrphansKept):
+			logger.Error("orphan files kept, the files of the store do not match the database", append(attributes, "error", err)...)
 		case err != nil:
 			logger.Error("orphan files not all removed, the next search tries again", append(attributes, "error", err)...)
 		case report.Removed > 0:

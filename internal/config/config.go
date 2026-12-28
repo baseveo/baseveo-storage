@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/baseveo/baseveo-go/gatewayauth"
@@ -39,7 +40,10 @@ type Config struct {
 	// StoragePath is the folder of the contents, or with BackendS3 of the uploads on their way.
 	StoragePath string
 	// S3 is empty without BackendS3.
-	S3               S3
+	S3 S3
+	// MaxOrphans is how many orphan files one search may delete from the bucket; nil for the
+	// limit of the service.
+	MaxOrphans       *OrphanLimit
 	MaxFileSize      int64
 	StatementTimeout time.Duration
 }
@@ -54,6 +58,12 @@ type S3 struct {
 	Prefix          string
 	AccessKeyID     string
 	SecretAccessKey string
+}
+
+// OrphanLimit is a number of files, or a share of those of the bucket.
+type OrphanLimit struct {
+	Files   int
+	Percent int
 }
 
 // Port returns the port the service listens on. It needs no other setting, for the healthcheck
@@ -90,6 +100,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		s3, s3Problems := loadS3(lookup)
 		settings.S3 = s3
 		problems = append(problems, s3Problems...)
+		if text := valueOr(lookup, "S3_MAX_ORPHANS", ""); text != "" {
+			limit, err := parseOrphanLimit(text)
+			if err != nil {
+				problems = append(problems, err)
+			}
+			settings.MaxOrphans = limit
+		}
 	default:
 		problems = append(problems, errors.New("STORAGE_BACKEND must be disk or s3"))
 	}
@@ -140,6 +157,20 @@ func loadS3(lookup func(string) (string, bool)) (S3, []error) {
 		problems = append(problems, errors.New("S3_PREFIX must end with a slash and not start with one, such as baseveo/"))
 	}
 	return settings, problems
+}
+
+// parseOrphanLimit reads a number of files such as 50, or a share such as 2%.
+func parseOrphanLimit(text string) (*OrphanLimit, error) {
+	number, share := strings.CutSuffix(text, "%")
+	// ParseUint takes no sign.
+	value, err := strconv.ParseUint(number, 10, 31)
+	if err != nil || (share && value > 100) {
+		return nil, errors.New("S3_MAX_ORPHANS must be a number of files, such as 50, or a share of them from 0% to 100%")
+	}
+	if share {
+		return &OrphanLimit{Percent: int(value)}, nil
+	}
+	return &OrphanLimit{Files: int(value)}, nil
 }
 
 // isOrigin tells whether text is an http or https URL with a host and nothing after it.

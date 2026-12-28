@@ -313,6 +313,10 @@ func (metadata *memoryMetadata) UnusedFileIDs(_ context.Context, fileIDs []strin
 	return unused, nil
 }
 
+func (metadata *memoryMetadata) StoreMark(context.Context) (string, error) {
+	return "own-mark", nil
+}
+
 func (metadata *memoryMetadata) ScheduleRemovals(ctx context.Context, fileIDs []string, removeAfter time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err

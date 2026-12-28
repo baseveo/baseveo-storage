@@ -45,6 +45,10 @@ type OrphanReport struct {
 // A failure on a batch or on a file does not stop the search, except when the metadata seems
 // down. The error then sums up the failures, and the next search tries again. The end of ctx
 // stops it between two batches; whatever was done is reported.
+//
+// In a store that outlives the server, it first makes sure that the files belong to this database
+// and that the orphans are few: see MarkedFiles. Otherwise it deletes nothing, unfinished uploads
+// included, and returns ErrOrphansKept.
 func (service *Service) RemoveOrphanFiles(ctx context.Context) (OrphanReport, error) {
 	before := service.now().Add(-orphanAge)
 	var (
@@ -53,12 +57,27 @@ func (service *Service) RemoveOrphanFiles(ctx context.Context) (OrphanReport, er
 		// failures counts the batches that failed in a row.
 		failures int
 	)
+	search := true
+	if files, marked := service.files.(MarkedFiles); marked {
+		count, err := service.checkStore(ctx, files, before)
+		report.Checked = count.checked
+		if err != nil {
+			return report, err
+		}
+		// Nothing to delete spares a second listing.
+		search = count.orphans > 0
+	}
+
 	unfinished, unfinishedErr := service.files.RemoveUnfinished(ctx, before)
 	report.Removed = unfinished
 	if unfinishedErr != nil {
 		unfinishedErr = fmt.Errorf("remove unfinished uploads: %w", unfinishedErr)
 	}
 
+	if !search {
+		return report, unfinishedErr
+	}
+	report.Checked = 0
 	listErr := service.files.FileIDs(ctx, before, orphanBatchSize, func(batch []string) error {
 		if err := ctx.Err(); err != nil {
 			return err

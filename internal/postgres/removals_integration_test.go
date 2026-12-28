@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/baseveo/baseveo-storage/internal/postgres"
 )
 
 func TestScheduledRemovalsAreGivenOnceDueUntilForgotten(t *testing.T) {
@@ -63,6 +65,25 @@ func TestScheduledRemovalsAreHiddenFromTheAPIRoles(t *testing.T) {
 		err := pool.QueryRow(t.Context(),
 			"SELECT has_table_privilege($1, 'storage.file_removals', 'SELECT, INSERT, UPDATE, DELETE')", role).Scan(&allowed)
 		require.NoError(t, err)
+		assert.False(t, allowed, role)
+	}
+}
+
+func TestTheMarkOfTheDatabaseStaysAndIsHiddenFromTheAPIRoles(t *testing.T) {
+	pool, metadata := setUp(t)
+
+	first, err := metadata.StoreMark(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, postgres.Migrate(t.Context(), pool))
+	second, err := metadata.StoreMark(t.Context())
+	require.NoError(t, err)
+
+	assert.Len(t, first, 36)
+	assert.Equal(t, first, second)
+	for _, role := range []string{"anon", "authenticated", "service_role"} {
+		var allowed bool
+		require.NoError(t, pool.QueryRow(t.Context(),
+			"SELECT has_table_privilege($1, 'storage.store_mark', 'SELECT, INSERT, UPDATE, DELETE')", role).Scan(&allowed))
 		assert.False(t, allowed, role)
 	}
 }

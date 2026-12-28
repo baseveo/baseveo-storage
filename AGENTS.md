@@ -5,7 +5,7 @@ Baseveo Go service: files in buckets, content on disk or in an S3 bucket, metada
 ## Commands
 
 - `make test`: unit tests (`go test -race ./...`), without database or disk
-- `make test-integration`: metadata on a real Postgres (`BASEVEO_STORAGE_TEST_DATABASE_URL` pointing to a throwaway database, as a superuser), disk in temporary folders, and the remote store on a throwaway S3 server (`BASEVEO_STORAGE_TEST_S3_*`)
+- `make test-integration`: metadata on a real Postgres (`BASEVEO_STORAGE_TEST_DATABASE_URL` pointing to a throwaway database, as a superuser), disk in temporary folders, the remote store on a throwaway S3 server (`BASEVEO_STORAGE_TEST_S3_*`), and both together after a restore (`cmd/storage`)
 - `make lint`: golangci-lint v2, `integration` files included
 - `make check`: lint, unit tests and build, to run before handing in a change
 - End-to-end (`.github/workflows/e2e.yml`): pull requests and manual runs use the shared source stack workflow pinned in this repository.
@@ -26,6 +26,7 @@ Baseveo Go service: files in buckets, content on disk or in an S3 bucket, metada
 ## Security rules not to break
 
 - No name chosen by the client reaches the disk or the bucket: content is stored under a generated UUID, and `disk` and `s3` refuse any other identifier.
+- `RemoveOrphanFiles` deletes nothing from a bucket before `checkStore` (`internal/objects/store_mark.go`) has compared its mark with the database and counted the orphans: the database may be empty or older than the files.
 - The S3 credentials never appear in an error, a log or an answer; a problem with a setting names the variable, never its value.
 - Sending a file to the bucket (`uploadTimeout`) stays shorter than `orphanAge`: S3 dates a file sent in parts from the start of its upload, and an orphan search would delete it before its row is recorded.
 - Every metadata access for a caller runs in its own transaction with `SET LOCAL ROLE`: the RLS of `storage.objects` decides. Only public reads do without it, and they filter on `buckets.public`.

@@ -25,8 +25,11 @@ type Dependencies struct {
 	SigningSecret []byte
 	// MaxFileSize caps every upload, whatever the bucket allows.
 	MaxFileSize int64
-	Now         func() time.Time
-	Logger      *slog.Logger
+	// MaxOrphans is how many orphan files a search may delete from a MarkedFiles; nil for
+	// the limit of the service.
+	MaxOrphans *OrphanLimit
+	Now        func() time.Time
+	Logger     *slog.Logger
 }
 
 // Service keeps file contents and their metadata consistent: contents are written before the
@@ -38,6 +41,7 @@ type Service struct {
 	newSecret   func() string
 	signer      signer
 	maxFileSize int64
+	maxOrphans  *OrphanLimit
 	now         func() time.Time
 	logger      *slog.Logger
 }
@@ -51,6 +55,7 @@ func NewService(dependencies Dependencies) *Service {
 		newSecret:   dependencies.NewSecret,
 		signer:      newSigner(dependencies.SigningSecret),
 		maxFileSize: dependencies.MaxFileSize,
+		maxOrphans:  dependencies.MaxOrphans,
 		now:         dependencies.Now,
 		logger:      dependencies.Logger,
 	}

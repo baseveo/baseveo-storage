@@ -6,9 +6,10 @@ Baseveo Go service: files in buckets, content on disk or in an S3 bucket, metada
 
 - `make test`: unit tests (`go test -race ./...`), without database or disk
 - `make test-integration`: metadata on a real Postgres (`BASEVEO_STORAGE_TEST_DATABASE_URL` pointing to a throwaway database, as a superuser), disk in temporary folders, the remote store on a throwaway S3 server (`BASEVEO_STORAGE_TEST_S3_*`), and both together after a restore (`cmd/storage`)
+- `python3 scripts/check-stores.py`: large and interrupted uploads, restores, on a bucket and on the disk, with the real gateway from the checkout next to this one; needs Docker. `--only disk --only s3` leaves out the slow upload of 4 minutes
 - `make lint`: golangci-lint v2, `integration` files included
 - `make check`: lint, unit tests and build, to run before handing in a change
-- End-to-end (`.github/workflows/e2e.yml`): pull requests and manual runs use the shared source stack workflow pinned in this repository.
+- End-to-end (`.github/workflows/e2e.yml`): pull requests and manual runs use the shared source stack workflow pinned in this repository, and `scripts/check-stores.py` with the gateway of `main`.
 - CI (`.github/workflows/check.yml`, on every push to `main` and every pull request): lint, `make test build`, then `make test-integration` on a throwaway Postgres 18 and Versity S3 Gateway
 - DCO (`.github/workflows/dco.yml`, on every pull request): fails if a commit is not signed off by its own author; rules in `CONTRIBUTING.md` of `Baseveo/.github`
 - Security (`.github/workflows/security.yml`, on every push to `main`, every pull request and every Monday): govulncheck, gitleaks on the whole history and zizmor on the workflows, through the workflow shared in `Baseveo/.github` and pinned to one of its commits; false positives of gitleaks go in `.gitleaksignore`

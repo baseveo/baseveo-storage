@@ -14,3 +14,23 @@ concurrency:
 jobs:
   e2e:
     uses: Baseveo/.github/.github/workflows/reusable-e2e.yml@796822c46fc6e181b1da19488f64076c9b01930c # main, 2026-12-25
+
+  # Large files and restores, with the gateway of main. The slow upload alone takes 4 minutes.
+  stores:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: baseveo-storage
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Baseveo/baseveo-gateway
+          path: baseveo-gateway
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: baseveo-storage/go.mod
+          cache-dependency-path: baseveo-*/go.sum
+      - run: python3 -u baseveo-storage/scripts/check-stores.py

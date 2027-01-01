@@ -129,7 +129,7 @@ func TestASignedObjectMustStillHaveTheSignedContents(t *testing.T) {
 func TestAnUploadTokenServesOnceBeforeItExpires(t *testing.T) {
 	_, metadata := setUp(t)
 	now := time.Now().Truncate(time.Microsecond)
-	signer := objects.Caller{Role: objects.RoleAuthenticated, UserID: aliceID, UserMetadata: `{"name":"Alice"}`, AppMetadata: `{}`}
+	signer := objects.Caller{Role: objects.RoleAuthenticated, UserID: aliceID, UserMetadata: `{"name":"Alice"}`, AppMetadata: `{}`, Claims: `{"aal":"aal2"}`}
 	token := objects.UploadToken{Hash: []byte("hash"), Location: objects.Location{Bucket: "avatars", Name: "me.png"}, Upsert: true, Caller: signer, ExpiresAt: now.Add(time.Hour)}
 	require.NoError(t, metadata.SaveUploadToken(t.Context(), token, now))
 	require.NoError(t, metadata.SaveUploadToken(t.Context(), objects.UploadToken{Hash: []byte("old"), Location: token.Location, Caller: signer, ExpiresAt: now}, now))
@@ -143,6 +143,42 @@ func TestAnUploadTokenServesOnceBeforeItExpires(t *testing.T) {
 	assert.True(t, used.Upsert)
 	require.ErrorIs(t, againErr, objects.ErrInvalidSignature)
 	require.ErrorIs(t, expiredErr, objects.ErrInvalidSignature)
+}
+
+func TestASignedUploadFollowsThePoliciesThatReadTheClaims(t *testing.T) {
+	tests := []struct {
+		name    string
+		policy  string
+		claims  string
+		refused bool
+	}{
+		{name: "an anonymous user", policy: "NOT baseveo.is_anonymous()", claims: `{"is_anonymous":true}`, refused: true},
+		{name: "a permanent user", policy: "NOT baseveo.is_anonymous()", claims: `{"is_anonymous":false}`},
+		{name: "a session without second factor", policy: "baseveo.aal() = 'aal2'", claims: `{"aal":"aal1"}`, refused: true},
+		{name: "a session with a second factor", policy: "baseveo.aal() = 'aal2'", claims: `{"aal":"aal2"}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			pool, metadata := setUp(t)
+			_, err := pool.Exec(t.Context(), "CREATE POLICY claims ON storage.objects AS RESTRICTIVE FOR INSERT WITH CHECK ("+test.policy+")")
+			require.NoError(t, err)
+			now := time.Now()
+			signer := objects.Caller{Role: objects.RoleAuthenticated, UserID: aliceID, UserMetadata: `{}`, AppMetadata: `{}`, Claims: test.claims}
+			upload := object("avatars", "alice/a.png", "10000000-0000-4000-8000-000000000001")
+			location := objects.Location{Bucket: upload.Bucket, Name: upload.Name}
+			require.NoError(t, metadata.SaveUploadToken(t.Context(), objects.UploadToken{Hash: []byte("hash"), Location: location, Caller: signer, ExpiresAt: now.Add(time.Hour)}, now))
+			used, err := metadata.UseUploadToken(t.Context(), []byte("hash"), now)
+			require.NoError(t, err)
+
+			_, _, err = metadata.PutObject(t.Context(), used.Caller, upload, false)
+
+			if test.refused {
+				require.ErrorIs(t, err, objects.ErrPermissionDenied)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }
 
 func TestSavingAnUploadTokenDeletesExpiredOnes(t *testing.T) {
